@@ -1,5 +1,5 @@
 import { useSignal } from "@preact/signals";
-import { formatAmount } from "../lib/format.ts";
+import { formatAmount, formatScaledAmount } from "../lib/format.ts";
 import { formatQuantity } from "../lib/quantity.ts";
 import type { RecipeQuantity } from "../lib/quantity.ts";
 import { Input } from "../components/Input.tsx";
@@ -130,7 +130,12 @@ export default function DishCompare(
                   const factor = factors[i] ?? 1;
                   return (
                     <td key={i} class="p-2">
-                      {formatAmount(cell.amount * factor, cell.unit ?? "")}
+                      {factor === 1
+                        ? formatAmount(cell.amount, cell.unit ?? "")
+                        : formatScaledAmount(
+                          cell.amount * factor,
+                          cell.unit ?? "",
+                        )}
                       {cell.unit ? ` ${cell.unit}` : ""}
                     </td>
                   );

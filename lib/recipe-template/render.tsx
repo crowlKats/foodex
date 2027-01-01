@@ -17,7 +17,7 @@
  */
 
 import type { ComponentChildren, VNode } from "preact";
-import { formatAmount } from "../format.ts";
+import { formatAmount, formatScaledAmount } from "../format.ts";
 import { formatQuantity } from "../quantity.ts";
 import type { SectionInfo, SectionLayout } from "../step-sections.ts";
 import {
@@ -26,6 +26,7 @@ import {
   firstIngredientRefCasing,
   type IngredientVar,
   isCapitalizedRef,
+  soleAmountRef,
 } from "./evaluator.ts";
 import { parseTemplate } from "./parser.ts";
 import type {
@@ -223,7 +224,9 @@ function renderInterpolation(
         : ing.name.toLowerCase();
       // Space between amount and unit, matching the ingredient sidebar
       // ("120 g", "1 small"); without it, word units collapse ("1small").
-      const amount = formatAmount(result.value, ing.unit);
+      const amount = ing.scaled
+        ? formatScaledAmount(result.value, ing.unit)
+        : formatAmount(result.value, ing.unit);
       return `${amount}${ing.unit ? ` ${ing.unit}` : ""} ${name}`;
     }
   }
@@ -233,6 +236,12 @@ function renderInterpolation(
     ingredients: ctx.ingredients,
   });
   if (result.error) return renderError(rawOf(expr), result.error);
+  // `{{ flour.amount }}` has to agree with `{{ flour }}` and the sidebar.
+  const amountKey = ctx.ingredients && soleAmountRef(expr, ctx.ingredients);
+  if (amountKey) {
+    const ing = ctx.ingredients![amountKey];
+    if (ing.scaled) return formatScaledAmount(result.value, ing.unit);
+  }
   return formatAmount(result.value);
 }
 
@@ -406,10 +415,15 @@ function formatDurationLabel(totalSeconds: number): string {
   return parts.join(" ") || "0s";
 }
 
-/** Scale ingredient amounts by a ratio into the keyed lookup the evaluator wants. */
+/**
+ * Scale ingredient amounts by a ratio into the keyed lookup the evaluator
+ * wants. `exactKey` names an ingredient whose scaled amount the reader typed in
+ * themselves, which therefore must not be rounded.
+ */
 export function scaleIngredients(
   ingredients: { key: string; amount: number; unit: string; name: string }[],
   ratio: number,
+  exactKey?: string | null,
 ): Record<string, IngredientVar> {
   const result: Record<string, IngredientVar> = {};
   for (const ing of ingredients) {
@@ -418,6 +432,7 @@ export function scaleIngredients(
       amount: ing.amount * ratio,
       unit: ing.unit,
       name: ing.name,
+      scaled: ratio !== 1 && ing.key !== exactKey,
     };
   }
   return result;

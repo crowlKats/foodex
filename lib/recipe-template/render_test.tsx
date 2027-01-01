@@ -4,7 +4,7 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { render } from "preact-render-to-string";
 import { computeSectionLayout } from "../step-sections.ts";
-import { renderTemplate, toolRefMap } from "./render.tsx";
+import { renderTemplate, scaleIngredients, toolRefMap } from "./render.tsx";
 
 function renderToHtml(
   source: string,
@@ -155,4 +155,30 @@ Deno.test("render: @tool(name) falls back to the default settings", () => {
     tools: toolRefMap([{ id: "t3", name: "Mixer", settings: "speed 2" }]),
   });
   assertStringIncludes(html, "(speed 2)");
+});
+
+Deno.test("render: scaled ingredient refs are rounded, consistently", () => {
+  const ingredients = scaleIngredients(
+    [
+      { key: "water", amount: 760, unit: "ml", name: "Water" },
+      { key: "flour", amount: 317, unit: "g", name: "Flour" },
+    ],
+    1.3,
+    "flour",
+  );
+  const html = renderToHtml(
+    "{{ water }}, {{ water.amount }} ml, {{ round(water.amount) }} ml, {{ flour }}",
+    { variables: { ratio: 1.3 }, ingredients },
+  );
+  assertStringIncludes(html, "1000 ml water, 1000 ml, 988 ml, 412 g flour");
+});
+
+Deno.test("render: an unscaled recipe keeps its authored amounts", () => {
+  const ingredients = scaleIngredients([
+    { key: "water", amount: 988, unit: "ml", name: "Water" },
+  ], 1);
+  assertStringIncludes(
+    renderToHtml("{{ water }}", { ingredients }),
+    "988 ml water",
+  );
 });

@@ -5,6 +5,7 @@ import {
   formatAmount,
   formatCurrency,
   formatInputValue,
+  formatScaledAmount,
 } from "../lib/format.ts";
 import {
   computeScaleRatio,
@@ -152,14 +153,29 @@ export default function RecipeView(
   const shoppable = ingredients.filter((i) => !i.intermediate);
   const madeDuring = ingredients.filter((i) => i.intermediate);
 
-  /** Format a scaled ingredient amount + unit for the user's preferred unit system. */
+  /**
+   * Format an ingredient's amount at `ratio` in the user's preferred unit
+   * system. Computed amounts get rounded to something measurable; amounts a
+   * person typed (the recipe as written, or the one being scaled by) don't.
+   */
   function displayUnit(
-    amount: number,
-    unit: string,
-    density?: number | null,
+    ing: RecipeIngredient,
+    ratio: number,
   ): { text: string; unit: string } {
-    const d = toDisplayUnit(amount, unit, unitSystem, density);
-    return { text: formatAmount(d.amount, d.unit), unit: d.unit };
+    const d = toDisplayUnit(
+      ing.amount * ratio,
+      ing.unit,
+      unitSystem,
+      ing.density,
+    );
+    const asTyped = d.unit === ing.unit &&
+      (ratio === 1 || ingredientKey(ing) === scaleIngKey.value);
+    return {
+      text: asTyped
+        ? formatAmount(d.amount, d.unit)
+        : formatScaledAmount(d.amount, d.unit),
+      unit: d.unit,
+    };
   }
 
   /**
@@ -759,7 +775,7 @@ export default function RecipeView(
         sections={sections}
         tray={getTray()}
         variables={{ ratio }}
-        ingredients={scaleIngredients(ingredients, ratio)}
+        ingredients={scaleIngredients(ingredients, ratio, scaleIngKey.value)}
         recipeRefs={recipeRefsMap}
         dishRefs={dishRefsMap}
         tools={toolsMap}
@@ -819,8 +835,7 @@ export default function RecipeView(
         <summary>Ingredients</summary>
         <ul>
           {ingredients.map((ing) => {
-            const scaled = ing.amount * ratio;
-            const d = displayUnit(scaled, ing.unit, ing.density);
+            const d = displayUnit(ing, ratio);
             return (
               <li key={ing.key || ing.name}>
                 <span class="font-semibold">
@@ -1305,7 +1320,6 @@ export default function RecipeView(
             <ul class="space-y-1.5">
               {shoppable.map((ing) => {
                 const ratio = getCurrentRatio();
-                const scaled = ing.amount * ratio;
                 const cost = ing.base_cost != null
                   ? ing.base_cost * ratio
                   : undefined;
@@ -1377,11 +1391,7 @@ export default function RecipeView(
                         })()}
                         <span>
                           {(() => {
-                            const d = displayUnit(
-                              scaled,
-                              ing.unit,
-                              ing.density,
-                            );
+                            const d = displayUnit(ing, ratio);
                             return (
                               <span class="font-medium">
                                 {d.text} {d.unit}
@@ -1497,8 +1507,7 @@ export default function RecipeView(
                 </div>
                 <ul class="space-y-1">
                   {madeDuring.map((ing) => {
-                    const scaled = ing.amount * getCurrentRatio();
-                    const d = displayUnit(scaled, ing.unit, ing.density);
+                    const d = displayUnit(ing, getCurrentRatio());
                     return (
                       <li
                         key={ingredientKey(ing)}
@@ -1596,7 +1605,11 @@ export default function RecipeView(
             steps={steps}
             sections={sections}
             variables={{ ratio: getCurrentRatio() }}
-            ingredients={scaleIngredients(ingredients, getCurrentRatio())}
+            ingredients={scaleIngredients(
+              ingredients,
+              getCurrentRatio(),
+              scaleIngKey.value,
+            )}
             tray={getTray()}
             recipeRefs={recipeRefsMap}
             dishRefs={dishRefsMap}

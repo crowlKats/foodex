@@ -35,7 +35,7 @@
 │   ├── bulk-insert.ts         # Batch DB insert helper
 │   ├── currencies.ts          # Currency symbols and formatting
 │   ├── duration.ts            # formatDuration(minutes) → "X hr Y min"
-│   ├── format.ts              # CENTRALIZED number formatting: formatAmount, formatCurrency, formatInputValue
+│   ├── format.ts              # CENTRALIZED number formatting: formatAmount, formatScaledAmount, formatCurrency, formatInputValue
 │   ├── form.ts                # Form parsing utilities
 │   ├── inventory.ts           # CANONICAL "do we have it?": matching, availability,
 │   │                          #   consumption planning. Every surface uses this

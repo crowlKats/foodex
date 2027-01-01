@@ -12,6 +12,8 @@ export interface IngredientVar {
   amount: number;
   unit: string;
   name: string;
+  /** The amount came out of scaling, so display rounds it to be measurable. */
+  scaled?: boolean;
 }
 
 export interface EvalContext {
@@ -161,6 +163,34 @@ export function collectIngredientRefs(
       return out;
   }
   return out;
+}
+
+/**
+ * The ingredient whose `.amount` is the only one `expr` uses, if any. Function
+ * calls don't qualify: `round(flour.amount)` already says how to round.
+ */
+export function soleAmountRef(
+  expr: Expr,
+  ingredients: Record<string, IngredientVar>,
+): string | null {
+  const keys = new Set<string>();
+  const walk = (e: Expr): boolean => {
+    switch (e.kind) {
+      case "number":
+        return true;
+      case "property":
+        if (e.property !== "amount" || !(e.object in ingredients)) return false;
+        keys.add(e.object);
+        return true;
+      case "unary":
+        return walk(e.operand);
+      case "binary":
+        return walk(e.left) && walk(e.right);
+      default:
+        return false;
+    }
+  };
+  return walk(expr) && keys.size === 1 ? [...keys][0] : null;
 }
 
 /** Find the first ingredient-typed variable, preserving the user's casing. */

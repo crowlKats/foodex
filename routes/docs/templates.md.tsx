@@ -118,9 +118,13 @@ Recipes support four quantity types. Ingredient amounts scale proportionally:
 - **Tray dimensions** (W x L x D cm): scale by volume ratio (width × length × depth)
 
 ## Unit Formatting
-Amounts are formatted based on unit type:
-- Whole number units (g, mg, ml, cl, dl, mm, pcs, slice, clove, bunch, sprig, pinch, dash): rounded to integers
-- Decimal units (kg, l, tsp, tbsp, cup, oz, lb, fl oz, cm, inch): up to 2 decimal places
+Amounts are shown as authored when the recipe isn't scaled. Counts, spoons and cups (pcs, slice, clove, tsp, tbsp, cup...) render as fractions: 1.5 → "1½".
+
+Scaled amounts are rounded to something measurable, in steps that grow with the amount:
+- Weight and volume: 73.4 g → "73 g", 412 g → "410 g", 988 ml → "1000 ml"
+- Counts, spoons and cups: nearest common fraction when small, then halves, then whole numbers: 4.12 tbsp → "4 tbsp"
+
+This applies to ingredient references and \`.amount\` math; results of \`round()\` and expressions using \`ratio\` are not rounded any further.
 `;
 
 export const handlers = handler({
