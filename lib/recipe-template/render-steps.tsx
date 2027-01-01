@@ -111,7 +111,11 @@ export function RecipeSteps(props: RecipeStepsProps): VNode {
       {looseIdxs.map(renderStep)}
       {sections.map((sec, sIdx) => {
         const stepIdxs = layout.bySectionId.get(sec.id) ?? [];
-        if (stepIdxs.length === 0) return null;
+        // An empty section has nothing to show, but a picked alternative keeps
+        // its picker: without it there is no way back to the others.
+        if (stepIdxs.length === 0 && !(sec.choice_id && props.renderPicker)) {
+          return null;
+        }
         const ann = sectionAnns[sIdx];
         return (
           <section key={sec.id} class="recipe-section">

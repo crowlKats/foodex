@@ -188,12 +188,21 @@ export default function RecipeFields(props: Props) {
       alt: s.alt ?? null,
     };
   });
-  const branches = initialSteps.length > 0 &&
-    !initialSteps.every((s, i) =>
+  // List view flattens both graphs into chains, so only open in it when that
+  // loses nothing. Each section's first step starts its own chain.
+  const stepsBranch = !initialSteps.every((s, i) =>
+    s.after.length === 0
+      ? i === 0 || s.section !== initialSteps[i - 1].section
+      : s.after.length === 1 && s.after[0] === i - 1
+  );
+  const sectionAfters = sections.map((s: Any): string[] => s.after ?? []);
+  const sectionsBranch = sectionAfters.some((after) => after.length > 0) &&
+    !sectionAfters.every((after, i) =>
       i === 0
-        ? s.after.length === 0
-        : (s.after.length === 1 && s.after[0] === i - 1)
+        ? after.length === 0
+        : after.length === 1 && after[0] === sections[i - 1].key
     );
+  const branches = stepsBranch || sectionsBranch;
 
   return (
     <div ref={rootRef} class="edit-tabs">

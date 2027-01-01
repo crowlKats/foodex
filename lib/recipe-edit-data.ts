@@ -277,10 +277,14 @@ export async function loadRecipeEditData(
   const sectionIdToIndex = new Map<string, number>();
   sectionsRes.rows.forEach((s, i) => sectionIdToIndex.set(s.id, i));
 
+  // Recipes from before the step graph store no dependencies and read as a
+  // chain. Once any exist (or there is a fork), a step without one really does
+  // start on its own.
+  const isChain = stepDepsRes.rows.length === 0 && choices.length === 0;
   const stepsWithMedia = stepsRes.rows.map((s, i) => ({
     ...s,
     media: stepMediaMap.get(String(s.id)) ?? [],
-    after: (stepAfterMap.get(s.id) ?? (i > 0 ? [i - 1] : [])).sort(
+    after: (stepAfterMap.get(s.id) ?? (isChain && i > 0 ? [i - 1] : [])).sort(
       (a, b) => a - b,
     ),
     section: s.section_id != null

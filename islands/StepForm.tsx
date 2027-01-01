@@ -310,7 +310,7 @@ const SECTION_PAD_X = 14;
 const SECTION_PAD_TOP = 60;
 const SECTION_PAD_BOTTOM = 14;
 const SECTION_GAP = 32;
-const SECTION_MIN_W = 360;
+const SECTION_MIN_W = 440;
 /** Right-end spacing inside the graph scroller. Trailing padding on a scroll
  *  container is unreliably included in the scrollable area, so the canvas
  *  width carries it instead; the left end uses plain padding (pl-12). */
@@ -460,7 +460,7 @@ function computeNestedLayout(
   // stack downward from their anchors.
   const sectionBoxes = sections.map(() => ({ x: 0, y: 0, w: 0, h: 0 }));
   const secTop = hasForkAmong(sections, sections.map((_, i) => i))
-    ? FORK_HEADROOM
+    ? FORK_HEADROOM + 8 // the section bracket sits further out than a step one
     : 0;
   let totalH = 0;
   for (let c = 0; c <= maxSecCol; c++) {
