@@ -16,6 +16,9 @@ export interface ChoiceInfo {
   title: string;
   /** What the cook is choosing between, shown with the picker. */
   description?: string | null;
+  /** The outer option this fork sits inside, if any: its own options only
+   *  apply while that one is picked. */
+  parentOptionId?: string | null;
   /** In display order; the first option is the default. */
   options: ChoiceOptionInfo[];
 }
@@ -32,7 +35,10 @@ export function defaultSelection(choices: ChoiceInfo[]): ChoiceSelection {
   return sel;
 }
 
-/** Option ids that are not picked under `selection`. */
+/**
+ * Option ids that do not apply under `selection`: the unpicked ones, and every
+ * option of a fork nested inside an unpicked one. Mirrors `fx_option_active`.
+ */
 export function hiddenOptionIds(
   choices: ChoiceInfo[],
   selection: ChoiceSelection,
@@ -42,6 +48,19 @@ export function hiddenOptionIds(
     const picked = selection[c.id] ?? c.options[0]?.id;
     for (const o of c.options) {
       if (o.id !== picked) hidden.add(o.id);
+    }
+  }
+  // Each pass reaches one nesting level further down.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const c of choices) {
+      if (!c.parentOptionId || !hidden.has(c.parentOptionId)) continue;
+      for (const o of c.options) {
+        if (hidden.has(o.id)) continue;
+        hidden.add(o.id);
+        grew = true;
+      }
     }
   }
   return hidden;
@@ -181,6 +200,8 @@ export interface AltMember {
   title: string;
   /** Group key shared by the alternatives of one fork. */
   group: string;
+  /** Steps fork only within one section; the section they are in. */
+  scope?: string | number | null;
 }
 
 export interface DerivedOption {
@@ -190,7 +211,10 @@ export interface DerivedOption {
 }
 
 export interface DerivedChoice {
+  /** Unique within the recipe; the group key unless two forks share one. */
   key: string;
+  /** The group key as authored. */
+  group: string;
   title: string;
   options: DerivedOption[];
 }
@@ -210,22 +234,29 @@ function slugKey(text: string): string {
 }
 
 /**
- * Group members by their `alt` key. A group with a single member is not a
- * fork and is dropped, so a lone tagged step behaves like an untagged one.
+ * Group members by their `alt` key, steps and sections apart and steps per
+ * section, the same forks the editor draws. A group with a single member is not
+ * a fork and is dropped, so a lone tagged step behaves like an untagged one.
  * Option keys come from the member titles (deduplicated within the fork).
  */
 export function deriveChoices(members: AltMember[]): DerivedChoice[] {
   const groups = new Map<string, AltMember[]>();
   for (const m of members) {
-    const key = m.group.trim();
-    if (!key) continue;
+    const group = m.group.trim();
+    if (!group) continue;
+    const key = JSON.stringify([m.kind, m.scope ?? null, group]);
     const list = groups.get(key) ?? [];
     list.push(m);
     groups.set(key, list);
   }
   const out: DerivedChoice[] = [];
-  for (const [key, list] of groups) {
+  const usedKeys = new Set<string>();
+  for (const list of groups.values()) {
     if (list.length < 2) continue;
+    const group = list[0].group.trim();
+    let key = group;
+    for (let n = 2; usedKeys.has(key); n++) key = `${group}-${n}`;
+    usedKeys.add(key);
     const used = new Set<string>();
     const options = list.map((m, i) => {
       const title = m.title.trim() || altFallbackTitle(i);
@@ -234,7 +265,7 @@ export function deriveChoices(members: AltMember[]): DerivedChoice[] {
       used.add(optKey);
       return { key: optKey, title, member: m };
     });
-    out.push({ key, title: key, options });
+    out.push({ key, group, title: key, options });
   }
   return out;
 }
@@ -255,17 +286,26 @@ export interface BranchNode {
   scope?: string | number | null;
 }
 
+export interface Branches {
+  /** Node index → the fork member it follows; members map to themselves.
+   *  With nested forks, the innermost one. */
+  memberOf: Map<number, number>;
+  /** Fork member → the outer fork's member its whole fork sits behind. */
+  parentOf: Map<number, number>;
+  /** Fork member → every node on its side, nested forks included. */
+  sideOf: Map<number, Set<number>>;
+}
+
 /**
- * Branch membership: node index → the fork member it follows. Members map
- * to themselves. Nodes shared by several branches, and forks with a single
- * member, are absent.
+ * Work out which side of which fork every node is on. Nodes shared by several
+ * sides, and forks with a single member, are absent.
  */
-export function deriveBranches(nodes: BranchNode[]): Map<number, number> {
+export function deriveBranches(nodes: BranchNode[]): Branches {
   // Forks: members grouped by scope and alt key.
   const forks = new Map<string, number[]>();
   nodes.forEach((n, i) => {
     if (!n.alt) return;
-    const key = `${n.scope ?? ""} ${n.alt}`;
+    const key = JSON.stringify([n.scope ?? null, n.alt]);
     const list = forks.get(key) ?? [];
     list.push(i);
     forks.set(key, list);
@@ -290,18 +330,48 @@ export function deriveBranches(nodes: BranchNode[]): Map<number, number> {
     return seen;
   };
 
-  const out = new Map<number, number>();
-  for (const members of forks.values()) {
-    if (members.length < 2) continue;
+  // Every side a node is on, across all forks: one entry per nesting level.
+  const sideOf = new Map<number, Set<number>>();
+  const sidesOfNode: number[][] = nodes.map(() => []);
+  const realForks = [...forks.values()].filter((m) => m.length >= 2);
+  for (const members of realForks) {
     const reach = members.map(downstream);
     members.forEach((m, mi) => {
-      out.set(m, m);
+      const side = new Set([m]);
       for (const x of reach[mi]) {
-        if (members.includes(x) || out.has(x)) continue;
-        const shared = reach.some((r, ri) => ri !== mi && r.has(x));
-        if (!shared) out.set(x, m);
+        if (members.includes(x)) continue;
+        if (reach.some((r, ri) => ri !== mi && r.has(x))) continue;
+        side.add(x);
+        sidesOfNode[x].push(m);
       }
+      sideOf.set(m, side);
     });
   }
-  return out;
+
+  // The innermost side is the one whose own member is on the most sides.
+  const innermost = (sides: number[]): number | undefined =>
+    sides.reduce<number | undefined>(
+      (best, m) =>
+        best == null || sidesOfNode[m].length > sidesOfNode[best].length
+          ? m
+          : best,
+      undefined,
+    );
+
+  const memberOf = new Map<number, number>();
+  nodes.forEach((_, i) => {
+    const m = sideOf.has(i) ? i : innermost(sidesOfNode[i]);
+    if (m != null) memberOf.set(i, m);
+  });
+
+  // A fork is nested when all its members are on the same outer side.
+  const parentOf = new Map<number, number>();
+  for (const members of realForks) {
+    const shared = sidesOfNode[members[0]].filter((side) =>
+      members.every((m) => sidesOfNode[m].includes(side))
+    );
+    const parent = innermost(shared);
+    if (parent != null) { for (const m of members) parentOf.set(m, parent); }
+  }
+  return { memberOf, parentOf, sideOf };
 }

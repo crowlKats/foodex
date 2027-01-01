@@ -107,6 +107,17 @@ export const handlers = handler({
         oldToNewOptionId.set(String(opt.id), String(newOptRes.rows[0].id));
       }
     }
+    // Nested forks point at an option of another choice, known only now.
+    for (const choice of choicesRes.rows) {
+      const parent = choice.parent_option_id != null
+        ? oldToNewOptionId.get(String(choice.parent_option_id))
+        : undefined;
+      if (!parent) continue;
+      await ctx.state.db.query(
+        `UPDATE recipe_choices SET parent_option_id = $1 WHERE recipe_id = $2 AND key = $3`,
+        [parent, newRecipeId, choice.key],
+      );
+    }
     const newOptionId = (old: unknown) =>
       old != null ? oldToNewOptionId.get(String(old)) ?? null : null;
 

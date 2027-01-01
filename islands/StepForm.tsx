@@ -841,9 +841,10 @@ function AltBracket(
 }
 
 /**
- * A fork is one node in the flow, so its edges are drawn once, to and from
- * the bracket, instead of once per member. Edges between two nodes that
- * both sit in the same fork are dropped.
+ * A fork is one node in the flow, so edges crossing its bracket are drawn
+ * once, to and from the bracket, instead of once per member. Edges inside a
+ * bracket (a branch's own chain) are drawn as they are. With nested forks each
+ * end attaches to the widest bracket the other end is not in.
  */
 function mergeForkEdges(
   edges: GraphLayout["edges"],
@@ -851,36 +852,36 @@ function mergeForkEdges(
   rectOf: (i: number) => { x: number; y: number; w: number; h: number },
   opts: { pad: number; curve: number },
 ): GraphLayout["edges"] {
-  const forkOf = new Map<number, number>();
-  forks.forEach((members, f) => members.forEach((i) => forkOf.set(i, f)));
-  if (forkOf.size === 0) return edges;
-  const forkBox = forks.map((members) =>
-    bracketBox(members.map(rectOf), opts.pad)
-  );
-  const anchor = (i: number) => {
-    const f = forkOf.get(i);
-    return (f != null ? forkBox[f] : null) ?? rectOf(i);
-  };
-  const nodeKey = (i: number) => forkOf.has(i) ? `f${forkOf.get(i)}` : `n${i}`;
+  if (forks.length === 0) return edges;
+  const widestFirst = forks
+    .map((nodes, id) => ({
+      id,
+      nodes: new Set(nodes),
+      box: bracketBox(nodes.map(rectOf), opts.pad),
+    }))
+    .sort((a, b) => b.nodes.size - a.nodes.size);
+  const bracketFor = (i: number, other: number) =>
+    widestFirst.find((f) => f.nodes.has(i) && !f.nodes.has(other));
   const merged = new Map<string, GraphLayout["edges"][number]>();
-  const internal: GraphLayout["edges"] = [];
+  const plain: GraphLayout["edges"] = [];
   for (const e of edges) {
-    const fk = nodeKey(e.fromIdx);
-    const tk = nodeKey(e.toIdx);
-    if (fk === tk) {
-      // Inside one fork (a branch's own chain): drawn as is.
-      internal.push(e);
+    const from = bracketFor(e.fromIdx, e.toIdx);
+    const to = bracketFor(e.toIdx, e.fromIdx);
+    if (!from && !to) {
+      plain.push(e);
       continue;
     }
-    const key = `${fk}-${tk}`;
+    const key = `${from ? `f${from.id}` : `n${e.fromIdx}`}-${
+      to ? `f${to.id}` : `n${e.toIdx}`
+    }`;
     const prev = merged.get(key);
     if (prev) {
       prev.active = prev.active || e.active;
       prev.pairs!.push([e.toIdx, e.fromIdx]);
       continue;
     }
-    const a = anchor(e.fromIdx);
-    const b = anchor(e.toIdx);
+    const a = from?.box ?? rectOf(e.fromIdx);
+    const b = to?.box ?? rectOf(e.toIdx);
     const p1x = a.x + a.w;
     const p1y = a.y + a.h / 2;
     const p2x = b.x;
@@ -893,7 +894,7 @@ function mergeForkEdges(
       pairs: [[e.toIdx, e.fromIdx]],
     });
   }
-  return [...internal, ...merged.values()];
+  return [...plain, ...merged.values()];
 }
 
 /** Bounding box around a set of card rectangles, with breathing room. */
@@ -1435,10 +1436,15 @@ export default function StepForm(
     const src = items.value[index];
     const group = src.alt ?? newAltGroup(allGroups());
     const newIdx = items.value.length;
+    // What waits on the step's whole side waits on the new one; steps that
+    // belong to that side stay with it.
+    const side = stepBranches.sideOf.get(index) ?? new Set([index]);
     const rewired = items.value.map((st, i) => ({
       ...st,
       alt: i === index ? group : st.alt,
-      after: st.after.includes(index) ? [...st.after, newIdx] : st.after,
+      after: !side.has(i) && st.after.some((d) => side.has(d))
+        ? [...st.after, newIdx]
+        : st.after,
     }));
     applyGraphChange(
       [
@@ -1454,11 +1460,14 @@ export default function StepForm(
     const src = sections.value[sIdx];
     const group = src.alt ?? newAltGroup(allGroups());
     const newIdx = sections.value.length;
+    const side = sectionBranches.sideOf.get(sIdx) ?? new Set([sIdx]);
     sections.value = [
       ...sections.value.map((sec, i) => ({
         ...sec,
         alt: i === sIdx ? group : sec.alt,
-        after: sec.after.includes(sIdx) ? [...sec.after, newIdx] : sec.after,
+        after: !side.has(i) && sec.after.some((d) => side.has(d))
+          ? [...sec.after, newIdx]
+          : sec.after,
       })),
       newSection({ after: [...src.after], alt: group }),
     ];
@@ -1617,7 +1626,6 @@ export default function StepForm(
     selected.value = r.selected;
   }
 
-  /** A node's fork members, or just itself: forks act as one node. */
   /** A fork's members, or just the node: a fork at the end counts once. */
   function forkOrSelf(kind: "step" | "section", idx: number): number[] {
     const members = altMembers(kind, idx);
@@ -1922,7 +1930,8 @@ export default function StepForm(
     kind: "step" | "section",
     idx: number,
   ): string | undefined {
-    const member = (kind === "step" ? stepBranches : sectionBranches).get(idx);
+    const member = (kind === "step" ? stepBranches : sectionBranches)
+      .memberOf.get(idx);
     if (member == null) return undefined;
     const pos = altMembers(kind, member).indexOf(member);
     return pos >= 0 ? String.fromCharCode(65 + (pos % 26)) : undefined;
@@ -1933,7 +1942,9 @@ export default function StepForm(
     const branches = kind === "step" ? stepBranches : sectionBranches;
     return altForks(kind, secIdx).map((members) => {
       const nodes = new Set(members);
-      for (const [i, m] of branches) if (members.includes(m)) nodes.add(i);
+      for (const m of members) {
+        for (const i of branches.sideOf.get(m) ?? []) nodes.add(i);
+      }
       return [...nodes].sort((a, b) => a - b);
     });
   }

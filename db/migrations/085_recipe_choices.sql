@@ -37,25 +37,45 @@ ALTER TABLE recipe_step_sections
 ALTER TABLE recipe_ingredients
   ADD COLUMN option_id UUID REFERENCES recipe_choice_options(id) ON DELETE SET NULL;
 
--- True for rows that apply under the default selection: untagged rows and
--- rows tagged with a choice's default option.
-CREATE OR REPLACE FUNCTION fx_option_default(p_option_id UUID) RETURNS BOOLEAN AS $$
-  SELECT p_option_id IS NULL OR EXISTS (
-    SELECT 1 FROM recipe_choice_options o WHERE o.id = p_option_id AND o.is_default
-  );
-$$ LANGUAGE sql STABLE;
+-- A fork can sit inside one side of another fork (or inside a section that is
+-- itself an alternative). Its options then only apply while that outer option
+-- is picked too. NULL for an ordinary, top-level choice.
+ALTER TABLE recipe_choices
+  ADD COLUMN parent_option_id UUID REFERENCES recipe_choice_options(id) ON DELETE SET NULL;
 
 -- A planned meal remembers which options the cook picked, so the shopping
 -- list and the pantry deduction follow the same choice the page showed.
 -- NULL means "the defaults".
 ALTER TABLE plan_entries ADD COLUMN option_ids UUID[];
 
--- True for rows that apply under a plan entry's picks: untagged rows, rows
--- tagged with a picked option, or (with no picks recorded) default options.
+-- True for rows that apply under a plan entry's picks: untagged rows, and rows
+-- whose option is picked along with every option it is nested in. A choice none
+-- of the picks belong to (the recipe gained a fork after it was planned, or the
+-- picked alternative was removed) falls back to its default option.
 CREATE OR REPLACE FUNCTION fx_option_active(p_option_id UUID, p_picked UUID[])
 RETURNS BOOLEAN AS $$
-  SELECT p_option_id IS NULL OR CASE
-    WHEN p_picked IS NULL THEN fx_option_default(p_option_id)
-    ELSE p_option_id = ANY(p_picked)
-  END;
+  WITH RECURSIVE chain AS (
+    SELECT o.id, o.choice_id, o.is_default
+    FROM recipe_choice_options o WHERE o.id = p_option_id
+    UNION
+    SELECT po.id, po.choice_id, po.is_default
+    FROM chain
+    JOIN recipe_choices c ON c.id = chain.choice_id
+    JOIN recipe_choice_options po ON po.id = c.parent_option_id
+  )
+  SELECT p_option_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM chain
+    WHERE NOT CASE
+      WHEN EXISTS (
+        SELECT 1 FROM recipe_choice_options s
+        WHERE s.choice_id = chain.choice_id AND s.id = ANY(p_picked)
+      ) THEN chain.id = ANY(p_picked)
+      ELSE chain.is_default
+    END
+  );
+$$ LANGUAGE sql STABLE;
+
+-- The same under the default selection, for features that cannot ask the cook.
+CREATE OR REPLACE FUNCTION fx_option_default(p_option_id UUID) RETURNS BOOLEAN AS $$
+  SELECT fx_option_active(p_option_id, NULL);
 $$ LANGUAGE sql STABLE;

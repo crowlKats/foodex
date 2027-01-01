@@ -123,12 +123,30 @@ export async function loadPlan(
     : [];
 
   const pinnedIds = entriesRes.rows
-    .map((e) => e.recipe_id)
-    .filter((id): id is string => id != null);
-  const recipeIds = [
-    ...new Set([...pinnedIds, ...candidateRows.map((c) => c.id)]),
-  ];
-  const [ingredientsRes, stock] = await Promise.all([
+    .filter((e) => e.recipe_id != null)
+    .map((e) => e.id);
+  const recipeIds = [...new Set(candidateRows.map((c) => c.id))];
+  const [entryIngredientsRes, ingredientsRes, stock] = await Promise.all([
+    // Per entry, not per recipe: two entries for one recipe can have picked
+    // different alternatives.
+    pinnedIds.length > 0
+      ? db.query<RecipeIngredientRow & { entry_id: string }>(
+        `SELECT pe.id AS entry_id, ri.recipe_id, ri.ingredient_id,
+              COALESCE(g.name, ri.name) AS name, ri.amount, ri.unit,
+              g.density
+       FROM plan_entries pe
+       JOIN recipe_ingredients ri ON ri.recipe_id = pe.recipe_id
+       LEFT JOIN ingredients g ON g.id = ri.ingredient_id
+       WHERE pe.id = ANY($1)
+         AND NOT ri.intermediate
+         AND NOT COALESCE(g.always_on_hand, false)
+         AND fx_option_active(ri.option_id, pe.option_ids)
+       ORDER BY ri.sort_order`,
+        [pinnedIds],
+      )
+      : Promise.resolve({
+        rows: [] as (RecipeIngredientRow & { entry_id: string })[],
+      }),
     recipeIds.length > 0
       ? db.query<RecipeIngredientRow>(
         `SELECT ri.recipe_id, ri.ingredient_id,
@@ -152,6 +170,13 @@ export async function loadPlan(
     const list = byRecipe.get(row.recipe_id);
     if (list) list.push(row);
     else byRecipe.set(row.recipe_id, [row]);
+  }
+
+  const byEntry = new Map<string, RecipeIngredientRow[]>();
+  for (const row of entryIngredientsRes.rows) {
+    const list = byEntry.get(row.entry_id);
+    if (list) list.push(row);
+    else byEntry.set(row.entry_id, [row]);
   }
 
   const missingCount = (recipeId: string, scale: number): number => {
@@ -185,9 +210,7 @@ export async function loadPlan(
   }
 
   return entriesRes.rows.map((entry) => {
-    const ingredients = entry.recipe_id
-      ? byRecipe.get(entry.recipe_id) ?? []
-      : [];
+    const ingredients = byEntry.get(entry.id) ?? [];
     const missing = ingredients
       .map((ing) => ({
         ing,
@@ -575,6 +598,7 @@ export async function suggestRecipes(
          SELECT 1 FROM recipe_ingredients hit
          WHERE hit.recipe_id = r.id
            AND NOT hit.intermediate
+           AND fx_option_default(hit.option_id)
            AND (hit.ingredient_id = ANY($2) OR lower(hit.name) = ANY($3))
        )
        -- Already on the plan is not a suggestion. Beyond offering a second

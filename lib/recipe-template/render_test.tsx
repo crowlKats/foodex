@@ -182,3 +182,46 @@ Deno.test("render: an unscaled recipe keeps its authored amounts", () => {
     "988 ml water",
   );
 });
+
+Deno.test("render: step refs follow the steps when an alternative is hidden", () => {
+  // Authored: 1 Prep, 2 Stove | 3 Oven, 4 Stove rest, 5 Serve. Oven picked.
+  const all = ["Prep", "Stove", "Oven", "Stove rest", "Serve"].map((title) => ({
+    title,
+    body: "",
+    section_id: null,
+  }));
+  const steps = [all[0], all[2], all[4]];
+  const html = renderToHtml("@step(5) / @step(2) / @step(4) / @step(6)", {
+    steps,
+    layout: computeSectionLayout(steps, undefined),
+    stepRefs: {
+      steps: all,
+      layout: computeSectionLayout(all, undefined),
+      rendered: [0, 1, 1, null, 2],
+    },
+  });
+  assertStringIncludes(html, '<a href="#step-3">step 3 (Serve)</a>');
+  assertStringIncludes(html, '<a href="#step-2">step 2 (Oven)</a>');
+  assertStringIncludes(html, "/ Stove rest /");
+  assertStringIncludes(html, "recipe-template-error");
+});
+
+Deno.test("render: section step refs follow the steps too", () => {
+  const sections = [{ id: "s", key: "sear", title: "Sear" }];
+  const all = ["Stove", "Oven", "Rest"].map((title) => ({
+    title,
+    body: "",
+    section_id: "s",
+  }));
+  const steps = [all[1], all[2]];
+  const html = renderToHtml("@step(sear.3)", {
+    steps,
+    layout: computeSectionLayout(steps, sections),
+    stepRefs: {
+      steps: all,
+      layout: computeSectionLayout(all, sections),
+      rendered: [0, 0, 1],
+    },
+  });
+  assertStringIncludes(html, '<a href="#step-sear-2">Sear step 2 (Rest)</a>');
+});

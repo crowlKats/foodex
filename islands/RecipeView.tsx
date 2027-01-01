@@ -27,6 +27,7 @@ import {
 } from "../lib/recipe-template/render-steps.tsx";
 import {
   scaleIngredients,
+  type StepRefTarget,
   toolRefMap,
 } from "../lib/recipe-template/render.tsx";
 import { toDisplayUnit } from "../lib/unit-display.ts";
@@ -226,16 +227,30 @@ export default function RecipeView(
       seenOptions.add(optionId);
       return choiceOfOption[optionId];
     };
+    const visibleSteps = stepProj.nodes.map((st) => ({
+      ...st,
+      choice_id: memberChoice(st.option_id),
+    }));
+    // `@step(...)` at an unpicked fork member means "whichever way you did
+    // this", so it follows the pick; anything else hidden has no counterpart.
+    const counterpart = (st: RecipeStep): number | null => {
+      const choiceId = st.option_id ? choiceOfOption[st.option_id] : undefined;
+      const isMember = allSteps.find((x) => x.option_id === st.option_id) ===
+        st;
+      if (!choiceId || !isMember) return null;
+      const i = visibleSteps.findIndex((v) => v.choice_id === choiceId);
+      return i >= 0 ? i : null;
+    };
     return {
       sections: secProj?.nodes.map((sec) => ({
         ...sec,
         choice_id: memberChoice(sec.option_id),
       })),
-      steps: stepProj.nodes.map((st) => ({
-        ...st,
-        choice_id: memberChoice(st.option_id),
-      })),
+      steps: visibleSteps,
       stepIndexMap: stepProj.indexMap,
+      refTargets: stepProj.indexMap.map((v, i) =>
+        v ?? counterpart(allSteps[i])
+      ),
       isHidden,
     };
   }
@@ -260,8 +275,14 @@ export default function RecipeView(
     };
     // Standing on the alternative that just got swapped out: land on the
     // one that replaced it, the newly picked member of the same fork.
+    // For a forked section that is the first step of the picked section.
+    const pickedSection = after.sections?.find((sec) =>
+      sec.option_id === optionId
+    );
     const replacement = after.steps.findIndex((st) =>
-      st.option_id === optionId
+      pickedSection
+        ? st.section_id === pickedSection.id
+        : st.option_id === optionId
     );
     const remapOrReplace = (old: number): number | null =>
       remap(old) ?? (replacement >= 0 ? replacement : null);
@@ -274,6 +295,17 @@ export default function RecipeView(
     cookingFocused.value = cookingFocused.value != null
       ? remapOrReplace(cookingFocused.value)
       : null;
+    peekReturn.value = peekReturn.value != null
+      ? remap(peekReturn.value)
+      : null;
+    // Scaling by an ingredient the new pick does not use: keep the amounts,
+    // drop the mode.
+    if (
+      scaleIngKey.value != null &&
+      allIngredients.some((i) =>
+        ingredientKey(i) === scaleIngKey.value && after.isHidden(i.option_id)
+      )
+    ) update();
   }
   const projected = projectFor(selection.value);
   const isHiddenOption = projected.isHidden;
@@ -318,6 +350,11 @@ export default function RecipeView(
   }
 
   const layout = computeSectionLayout(steps, sections);
+  const stepRefs: StepRefTarget = {
+    layout: computeSectionLayout(allSteps, allSections),
+    steps: allSteps,
+    rendered: projected.refTargets,
+  };
   const unitSystem = unitSystemProp ?? "metric";
   const pantryItems = pantryItemsProp ?? [];
 
@@ -964,6 +1001,7 @@ export default function RecipeView(
             ratio,
             scaleIngKey.value,
           )}
+          stepRefs={stepRefs}
           recipeRefs={recipeRefsMap}
           dishRefs={dishRefsMap}
           tools={toolsMap}
@@ -1809,6 +1847,7 @@ export default function RecipeView(
               scaleIngKey.value,
             )}
             tray={getTray()}
+            stepRefs={stepRefs}
             recipeRefs={recipeRefsMap}
             dishRefs={dishRefsMap}
             tools={toolsMap}

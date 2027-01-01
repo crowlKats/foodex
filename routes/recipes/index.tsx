@@ -55,7 +55,7 @@ const SORT_OPTIONS = [
     value: "fewest-ingredients",
     label: "Ingredients",
     column:
-      "(SELECT COUNT(*) FROM recipe_ingredients ri_s WHERE ri_s.recipe_id = r.id)",
+      "(SELECT COUNT(*) FROM recipe_ingredients ri_s WHERE ri_s.recipe_id = r.id AND fx_option_default(ri_s.option_id))",
     defaultDesc: false,
   },
 ] as const;

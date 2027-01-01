@@ -27,6 +27,7 @@ export async function loadRecipeChoices(
     key: c.key,
     title: c.title,
     description: c.description,
+    parentOptionId: c.parent_option_id,
     options: options.rows
       .filter((o) => o.choice_id === c.id)
       .map((o) => ({ id: o.id, key: o.key, title: o.title })),

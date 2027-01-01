@@ -80,6 +80,20 @@ export interface TrayDims {
   value3?: number;
 }
 
+/**
+ * How `@step(...)` numbers map onto the rendered steps when some are hidden.
+ * Authors number the whole recipe, alternatives included; the cook sees only
+ * the picked ones, renumbered.
+ */
+export interface StepRefTarget {
+  /** Layout of the full recipe, which the authored numbers count in. */
+  layout: SectionLayout;
+  /** Full-recipe steps, for the title of one that is hidden. */
+  steps: { title: string }[];
+  /** Full-recipe step index → rendered index, or null when hidden. */
+  rendered: (number | null)[];
+}
+
 export interface RenderContext {
   variables: Record<string, number>;
   /** Set only for dimensions recipes; resolves the {{ tray }} ref. */
@@ -87,6 +101,8 @@ export interface RenderContext {
   ingredients?: Record<string, IngredientVar>;
   steps: RenderStepShape[];
   layout: SectionLayout;
+  /** Set when `steps` is not the whole recipe; see {@link StepRefTarget}. */
+  stepRefs?: StepRefTarget;
   /** Map of `slug -> {title,slug}` for resolved sub-recipes. */
   recipeRefs?: Map<string, RecipeRefInfo>;
   /** Map of `slug -> {title,slug}` for resolved dishes (`@dish(...)`). */
@@ -250,12 +266,14 @@ function renderStepRef(
   ctx: RenderContext,
 ): ComponentChildren {
   const n = node.number;
-  if (n < 1 || n > ctx.steps.length) {
+  const count = (ctx.stepRefs?.steps ?? ctx.steps).length;
+  if (n < 1 || n > count) {
     return renderError(`@step(${n})`, `There's no step ${n} in this recipe.`);
   }
-  const idx = n - 1;
+  const idx = renderedStep(n - 1, ctx);
+  if (idx == null) return hiddenStepLabel(n - 1, ctx);
   const title = ctx.steps[idx].title.trim();
-  const label = title ? `step ${n} (${title})` : `step ${n}`;
+  const label = title ? `step ${idx + 1} (${title})` : `step ${idx + 1}`;
   return <a href={`#${ctx.layout.anchors[idx]}`}>{label}</a>;
 }
 
@@ -263,25 +281,39 @@ function renderSectionStepRef(
   node: StepRefSectionNode,
   ctx: RenderContext,
 ): ComponentChildren {
-  const sec = ctx.layout.byKey.get(node.sectionKey);
+  const layout = ctx.stepRefs?.layout ?? ctx.layout;
+  const sec = layout.byKey.get(node.sectionKey);
   if (!sec) {
     return renderError(
       `@step(${node.sectionKey}.${node.number})`,
       `No section called "${node.sectionKey}" in this recipe.`,
     );
   }
-  const indices = ctx.layout.bySectionId.get(sec.id) ?? [];
+  const indices = layout.bySectionId.get(sec.id) ?? [];
   if (node.number < 1 || node.number > indices.length) {
     return renderError(
       `@step(${node.sectionKey}.${node.number})`,
       `The "${node.sectionKey}" section doesn't have a step ${node.number}.`,
     );
   }
-  const targetIdx = indices[node.number - 1];
+  const authoredIdx = indices[node.number - 1];
+  const targetIdx = renderedStep(authoredIdx, ctx);
+  if (targetIdx == null) return hiddenStepLabel(authoredIdx, ctx);
   const title = ctx.steps[targetIdx].title.trim();
-  const base = `${sec.title} step ${node.number}`;
+  const base = `${sec.title} step ${ctx.layout.displayNum[targetIdx]}`;
   const label = title ? `${base} (${title})` : base;
   return <a href={`#${ctx.layout.anchors[targetIdx]}`}>{label}</a>;
+}
+
+/** Where an authored step landed, or null when it is not being shown. */
+function renderedStep(authoredIdx: number, ctx: RenderContext): number | null {
+  return ctx.stepRefs ? ctx.stepRefs.rendered[authoredIdx] : authoredIdx;
+}
+
+/** A step on a path the cook did not pick: named, but nothing to link to. */
+function hiddenStepLabel(authoredIdx: number, ctx: RenderContext): string {
+  return ctx.stepRefs?.steps[authoredIdx].title.trim() ||
+    "a step of the other alternative";
 }
 
 function renderTimer(node: TimerNode, ctx: RenderContext): ComponentChildren {

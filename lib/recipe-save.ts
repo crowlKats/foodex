@@ -56,7 +56,8 @@ async function ensureToolIds(
 
 /**
  * Save all recipe child records (choices, ingredients, tools, steps, step media, refs, tags).
- * Caller is responsible for wrapping this in a transaction.
+ * Caller is responsible for wrapping this in a transaction, and on an update for
+ * clearing the old children first, except choices: those are reconciled here.
  *
  * `householdId` lets tools created inline on the recipe form land in the
  * household's owned list, matching what creating one on /tools does.
@@ -92,6 +93,7 @@ export async function saveRecipeChildren(
         index: i,
         title: step.title?.trim() ?? "",
         group: step.alt.trim(),
+        scope: step.section?.trim() || null,
       });
     }
   });
@@ -106,7 +108,13 @@ export async function saveRecipeChildren(
   }
   const stepOptionId = new Map<number, string>();
   const sectionOptionId = new Map<number, string>();
+  const optionIdsOf = (kind: AltMember["kind"]) =>
+    kind === "step" ? stepOptionId : sectionOptionId;
+  const choiceIds: string[] = [];
+  const optionIds: string[] = [];
   if (derived.length > 0) {
+    // Upserted by key rather than replaced: planned meals store the option ids
+    // the cook picked, and an edit must not orphan them.
     const choiceRes = await bulkInsert(
       q,
       "recipe_choices",
@@ -115,16 +123,22 @@ export async function saveRecipeChildren(
         recipeId,
         c.key,
         c.title,
-        altDescription.get(c.key) ?? null,
+        altDescription.get(c.group) ?? null,
         i,
       ]),
-      { returning: "id" },
+      {
+        suffix: `ON CONFLICT (recipe_id, key) DO UPDATE SET
+          title = EXCLUDED.title, description = EXCLUDED.description,
+          sort_order = EXCLUDED.sort_order, parent_option_id = NULL`,
+        returning: "id",
+      },
     );
+    choiceIds.push(...choiceRes.rows.map((r) => r.id as string));
     const optionRows: unknown[][] = [];
     const optionMembers: AltMember[] = [];
     derived.forEach((c, ci) => {
       c.options.forEach((o, oi) => {
-        optionRows.push([choiceRes.rows[ci].id, o.key, o.title, oi, oi === 0]);
+        optionRows.push([choiceIds[ci], o.key, o.title, oi, oi === 0]);
         optionMembers.push(o.member);
       });
     });
@@ -133,38 +147,73 @@ export async function saveRecipeChildren(
       "recipe_choice_options",
       ["choice_id", "key", "title", "sort_order", "is_default"],
       optionRows,
-      { returning: "id" },
+      {
+        suffix: `ON CONFLICT (choice_id, key) DO UPDATE SET
+          title = EXCLUDED.title, sort_order = EXCLUDED.sort_order,
+          is_default = EXCLUDED.is_default`,
+        returning: "id",
+      },
     );
     optionRes.rows.forEach((row, i) => {
       const m = optionMembers[i];
-      (m.kind === "step" ? stepOptionId : sectionOptionId).set(
-        m.index,
-        row.id as string,
-      );
+      optionIds.push(row.id as string);
+      optionIdsOf(m.kind).set(m.index, row.id as string);
     });
   }
+  // Forks and alternatives the recipe no longer has.
+  await q(
+    `DELETE FROM recipe_choices WHERE recipe_id = $1 AND id <> ALL($2::uuid[])`,
+    [recipeId, choiceIds],
+  );
+  await q(
+    `DELETE FROM recipe_choice_options
+     WHERE choice_id = ANY($1::uuid[]) AND id <> ALL($2::uuid[])`,
+    [choiceIds, optionIds],
+  );
+
   // Branch steps and sections (only reachable from one member) take that
   // member's option, so the page hides them with it.
   const afterOf = (raw: string | undefined): number[] => {
     const t = raw?.trim() ?? "";
     return t ? t.split(",").map(Number).filter((n) => !isNaN(n)) : [];
   };
-  const stepBranches = deriveBranches(stepEntriesAll.map((st) => ({
-    after: afterOf(st.after),
-    alt: st.alt?.trim() || null,
-    scope: st.section?.trim() || null,
-  })));
-  for (const [idx, member] of stepBranches) {
-    const opt = stepOptionId.get(member);
-    if (opt && !stepOptionId.has(idx)) stepOptionId.set(idx, opt);
-  }
   const sectionBranches = deriveBranches(sectionEntries.map((sec) => ({
     after: afterOf(sec.after),
     alt: sec.title?.trim() ? sec.alt?.trim() || null : null,
   })));
-  for (const [idx, member] of sectionBranches) {
-    const opt = sectionOptionId.get(member);
-    if (opt && !sectionOptionId.has(idx)) sectionOptionId.set(idx, opt);
+  const stepBranches = deriveBranches(stepEntriesAll.map((st) => ({
+    after: afterOf(st.after),
+    alt: st.title?.trim() || st.body?.trim() ? st.alt?.trim() || null : null,
+    scope: st.section?.trim() || null,
+  })));
+  for (
+    const [branches, ids] of [
+      [sectionBranches, sectionOptionId],
+      [stepBranches, stepOptionId],
+    ] as const
+  ) {
+    for (const [idx, member] of branches.memberOf) {
+      const opt = ids.get(member);
+      if (opt && !ids.has(idx)) ids.set(idx, opt);
+    }
+  }
+
+  // Nested forks: inside another fork's branch, or inside a section that is
+  // itself (on) an alternative. They only count while the outer option does.
+  for (let ci = 0; ci < derived.length; ci++) {
+    const { kind, index, scope } = derived[ci].options[0].member;
+    const outer = (kind === "step" ? stepBranches : sectionBranches)
+      .parentOf.get(index);
+    const parentId = outer != null
+      ? optionIdsOf(kind).get(outer)
+      : kind === "step" && scope != null
+      ? sectionOptionId.get(Number(scope))
+      : undefined;
+    if (!parentId) continue;
+    await q(
+      "UPDATE recipe_choices SET parent_option_id = $1 WHERE id = $2",
+      [parentId, choiceIds[ci]],
+    );
   }
 
   const indexOf = (raw: string | undefined): number | null => {

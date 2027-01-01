@@ -114,6 +114,8 @@ export interface RecipeChoice {
   title: string;
   /** What the cook is choosing between, shown with the picker. */
   description: string | null;
+  /** Set when the fork sits inside one option of another fork. */
+  parent_option_id: string | null;
   sort_order: number;
 }
 

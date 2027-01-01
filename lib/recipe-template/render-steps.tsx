@@ -19,6 +19,7 @@ import {
   type RecipeRefInfo,
   type RenderContext,
   renderTemplate,
+  type StepRefTarget,
   type ToolRefInfo,
   type TrayDims,
 } from "./render.tsx";
@@ -41,6 +42,8 @@ export interface RecipeStepsProps {
   ingredients?: Record<string, IngredientVar>;
   /** Tray size for dimensions recipes ({{ tray }} in step bodies). */
   tray?: TrayDims;
+  /** Set when `steps` leaves out unpicked alternatives. */
+  stepRefs?: StepRefTarget;
   recipeRefs?: Map<string, RecipeRefInfo>;
   dishRefs?: Map<string, RecipeRefInfo>;
   /** Attached tools keyed by normalized name (`@tool(...)`); see toolRefMap. */
@@ -60,6 +63,7 @@ export function RecipeSteps(props: RecipeStepsProps): VNode {
     tray: props.tray,
     steps: props.steps,
     layout,
+    stepRefs: props.stepRefs,
     recipeRefs: props.recipeRefs,
     dishRefs: props.dishRefs,
     tools: props.tools,
@@ -146,6 +150,8 @@ export function RecipeStepBody(props: {
   variables: Record<string, number>;
   ingredients?: Record<string, IngredientVar>;
   tray?: TrayDims;
+  /** Set when `steps` leaves out unpicked alternatives. */
+  stepRefs?: StepRefTarget;
   recipeRefs?: Map<string, RecipeRefInfo>;
   dishRefs?: Map<string, RecipeRefInfo>;
   tools?: Map<string, ToolRefInfo>;
@@ -158,6 +164,7 @@ export function RecipeStepBody(props: {
     tray: props.tray,
     steps: props.steps,
     layout,
+    stepRefs: props.stepRefs,
     recipeRefs: props.recipeRefs,
     dishRefs: props.dishRefs,
     tools: props.tools,

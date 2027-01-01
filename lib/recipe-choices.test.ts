@@ -150,7 +150,7 @@ Deno.test("branches: steps only reachable from one member follow it", () => {
     { after: [2], alt: null },
     { after: [3, 4], alt: null },
   ];
-  const b = deriveBranches(steps);
+  const b = deriveBranches(steps).memberOf;
   assertEquals([...b.entries()].sort(), [[1, 1], [2, 2], [3, 1], [4, 2]]);
 });
 
@@ -163,7 +163,7 @@ Deno.test("branches: a linear chain gives the first member its followers", () =>
     { after: [2], alt: "x" },
     { after: [3], alt: null },
   ];
-  const b = deriveBranches(steps);
+  const b = deriveBranches(steps).memberOf;
   assertEquals([...b.entries()].sort(), [[1, 1], [2, 1], [3, 3]]);
 });
 
@@ -173,5 +173,82 @@ Deno.test("branches: forks are scoped and lone members are not forks", () => {
     { after: [], alt: "x", scope: 1 },
     { after: [0], alt: null, scope: 0 },
   ];
-  assertEquals(deriveBranches(steps).size, 0);
+  assertEquals(deriveBranches(steps).memberOf.size, 0);
+});
+
+Deno.test("alternatives: same key in two sections, or on a section, stays apart", () => {
+  const choices = deriveChoices([
+    { kind: "section", index: 0, title: "Stove", group: "method" },
+    { kind: "section", index: 1, title: "Oven", group: "method" },
+    { kind: "step", index: 0, title: "Sear", group: "method", scope: "0" },
+    { kind: "step", index: 1, title: "Steam", group: "method", scope: "0" },
+    { kind: "step", index: 2, title: "Broil", group: "method", scope: "1" },
+  ]);
+  assertEquals(choices.map((c) => [c.key, c.group]), [
+    ["method", "method"],
+    ["method-2", "method"],
+  ]);
+  assertEquals(choices.map((c) => c.options.map((o) => o.title)), [
+    ["Stove", "Oven"],
+    ["Sear", "Steam"],
+  ]);
+});
+
+// 0 → (1 | 2) → 7; on side 1: 1 → (3 | 4), 3 → 5, (5, 4) → 6 → 7.
+const nested = [
+  { after: [], alt: null },
+  { after: [0], alt: "outer" },
+  { after: [0], alt: "outer" },
+  { after: [1], alt: "inner" },
+  { after: [1], alt: "inner" },
+  { after: [3], alt: null },
+  { after: [4, 5], alt: null },
+  { after: [2, 6], alt: null },
+];
+
+Deno.test("branches: a nested fork's steps follow the innermost member", () => {
+  const b = deriveBranches(nested);
+  assertEquals(
+    [...b.memberOf.entries()].sort(),
+    [[1, 1], [2, 2], [3, 3], [4, 4], [5, 3], [6, 1]],
+  );
+  assertEquals([...b.parentOf.entries()].sort(), [[3, 1], [4, 1]]);
+  assertEquals([...b.sideOf.get(1)!].sort(), [1, 3, 4, 5, 6]);
+});
+
+Deno.test("branches: nesting does not depend on which fork comes first", () => {
+  // The same graph with the node order reversed.
+  const n = nested.length - 1;
+  const reversed = nested
+    .map((s) => ({ ...s, after: s.after.map((d) => n - d) }))
+    .reverse();
+  const b = deriveBranches(reversed);
+  assertEquals(b.memberOf.get(n - 5), n - 3);
+  assertEquals(b.memberOf.get(n - 6), n - 1);
+  assertEquals(b.parentOf.get(n - 3), n - 1);
+});
+
+Deno.test("hiding an option hides the forks nested inside it", () => {
+  const withNested: ChoiceInfo[] = [
+    // Listed before its parent: order must not matter.
+    {
+      id: "in",
+      key: "in",
+      title: "in",
+      parentOptionId: "o2",
+      options: [
+        { id: "i1", key: "i1", title: "i1" },
+        { id: "i2", key: "i2", title: "i2" },
+      ],
+    },
+    choices[0],
+  ];
+  assertEquals(
+    hiddenOptionIds(withNested, { c1: "o1", in: "i2" }),
+    new Set(["i1", "i2", "o2"]),
+  );
+  assertEquals(
+    hiddenOptionIds(withNested, { c1: "o2", in: "i2" }),
+    new Set(["i1", "o1"]),
+  );
 });
