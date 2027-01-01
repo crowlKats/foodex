@@ -123,12 +123,30 @@ export async function loadPlan(
     : [];
 
   const pinnedIds = entriesRes.rows
-    .map((e) => e.recipe_id)
-    .filter((id): id is string => id != null);
-  const recipeIds = [
-    ...new Set([...pinnedIds, ...candidateRows.map((c) => c.id)]),
-  ];
-  const [ingredientsRes, stock] = await Promise.all([
+    .filter((e) => e.recipe_id != null)
+    .map((e) => e.id);
+  const recipeIds = [...new Set(candidateRows.map((c) => c.id))];
+  const [entryIngredientsRes, ingredientsRes, stock] = await Promise.all([
+    // Per entry, not per recipe: two entries for one recipe can have picked
+    // different alternatives.
+    pinnedIds.length > 0
+      ? db.query<RecipeIngredientRow & { entry_id: string }>(
+        `SELECT pe.id AS entry_id, ri.recipe_id, ri.ingredient_id,
+              COALESCE(g.name, ri.name) AS name, ri.amount, ri.unit,
+              g.density
+       FROM plan_entries pe
+       JOIN recipe_ingredients ri ON ri.recipe_id = pe.recipe_id
+       LEFT JOIN ingredients g ON g.id = ri.ingredient_id
+       WHERE pe.id = ANY($1)
+         AND NOT ri.intermediate
+         AND NOT COALESCE(g.always_on_hand, false)
+         AND fx_option_active(ri.option_id, pe.option_ids)
+       ORDER BY ri.sort_order`,
+        [pinnedIds],
+      )
+      : Promise.resolve({
+        rows: [] as (RecipeIngredientRow & { entry_id: string })[],
+      }),
     recipeIds.length > 0
       ? db.query<RecipeIngredientRow>(
         `SELECT ri.recipe_id, ri.ingredient_id,
@@ -139,6 +157,7 @@ export async function loadPlan(
        WHERE ri.recipe_id = ANY($1)
          AND NOT ri.intermediate
          AND NOT COALESCE(g.always_on_hand, false)
+         AND fx_option_default(ri.option_id)
        ORDER BY ri.sort_order`,
         [recipeIds],
       )
@@ -151,6 +170,13 @@ export async function loadPlan(
     const list = byRecipe.get(row.recipe_id);
     if (list) list.push(row);
     else byRecipe.set(row.recipe_id, [row]);
+  }
+
+  const byEntry = new Map<string, RecipeIngredientRow[]>();
+  for (const row of entryIngredientsRes.rows) {
+    const list = byEntry.get(row.entry_id);
+    if (list) list.push(row);
+    else byEntry.set(row.entry_id, [row]);
   }
 
   const missingCount = (recipeId: string, scale: number): number => {
@@ -184,9 +210,7 @@ export async function loadPlan(
   }
 
   return entriesRes.rows.map((entry) => {
-    const ingredients = entry.recipe_id
-      ? byRecipe.get(entry.recipe_id) ?? []
-      : [];
+    const ingredients = byEntry.get(entry.id) ?? [];
     const missing = ingredients
       .map((ing) => ({
         ing,
@@ -231,6 +255,8 @@ export interface AddPlanEntryInput {
   plannedFor?: string | null;
   includeInList?: boolean;
   note?: string | null;
+  /** Picked choice options (see lib/recipe-choices.ts); null = defaults. */
+  optionIds?: string[] | null;
   userId?: string | null;
 }
 
@@ -267,9 +293,9 @@ export async function addPlanEntry(
   const res = await db.query<{ id: string }>(
     `INSERT INTO plan_entries (
        household_id, recipe_id, dish_id, target_servings, scale, planned_for,
-       include_in_list, note, created_by
+       include_in_list, note, option_ids, created_by
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING id`,
     [
       input.householdId,
@@ -280,6 +306,7 @@ export async function addPlanEntry(
       input.plannedFor ?? null,
       input.includeInList ?? true,
       input.note ?? null,
+      input.optionIds && input.optionIds.length > 0 ? input.optionIds : null,
       input.userId ?? null,
     ],
   );
@@ -365,6 +392,7 @@ export async function cookPlanEntry(
     recipe_id: string;
     scale: number;
     status: PlanStatus;
+    option_ids: string[] | null;
     title: string;
     output_ingredient_id: string | null;
     output_amount: number | null;
@@ -372,7 +400,7 @@ export async function cookPlanEntry(
     output_expires_days: number | null;
     output_name: string | null;
   }>(
-    `SELECT pe.id, pe.recipe_id, pe.scale, pe.status, r.title,
+    `SELECT pe.id, pe.recipe_id, pe.scale, pe.status, pe.option_ids, r.title,
             r.output_ingredient_id, r.output_amount, r.output_unit,
             r.output_expires_days, g.name as output_name
      FROM plan_entries pe
@@ -395,8 +423,9 @@ export async function cookPlanEntry(
      LEFT JOIN ingredients g ON g.id = ri.ingredient_id
      WHERE ri.recipe_id = $1
        AND NOT ri.intermediate
-         AND NOT COALESCE(g.always_on_hand, false)`,
-    [entry.recipe_id],
+       AND NOT COALESCE(g.always_on_hand, false)
+       AND fx_option_active(ri.option_id, $2)`,
+    [entry.recipe_id, entry.option_ids],
   );
 
   const refs: IngredientRef[] = ingredientsRes.rows.map((row) => ({
@@ -563,11 +592,13 @@ export async function suggestRecipes(
      LEFT JOIN ingredients g ON g.id = ri.ingredient_id
      WHERE NOT ri.intermediate
        AND NOT COALESCE(g.always_on_hand, false)
+       AND fx_option_default(ri.option_id)
        AND (r.household_id = $1 OR r.private = false)
        AND EXISTS (
          SELECT 1 FROM recipe_ingredients hit
          WHERE hit.recipe_id = r.id
            AND NOT hit.intermediate
+           AND fx_option_default(hit.option_id)
            AND (hit.ingredient_id = ANY($2) OR lower(hit.name) = ANY($3))
        )
        -- Already on the plan is not a suggestion. Beyond offering a second

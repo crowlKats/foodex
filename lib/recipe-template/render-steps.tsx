@@ -19,6 +19,7 @@ import {
   type RecipeRefInfo,
   type RenderContext,
   renderTemplate,
+  type StepRefTarget,
   type ToolRefInfo,
   type TrayDims,
 } from "./render.tsx";
@@ -29,6 +30,9 @@ export interface RenderStep {
   media?: { id: string; url: string }[];
   after?: number[];
   section_id?: string | null;
+  /** Set when this step is the picked member of an either/or fork: the id
+   *  the picker is keyed by (see `RecipeStepsProps.renderPicker`). */
+  choice_id?: string;
 }
 
 export interface RecipeStepsProps {
@@ -38,11 +42,16 @@ export interface RecipeStepsProps {
   ingredients?: Record<string, IngredientVar>;
   /** Tray size for dimensions recipes ({{ tray }} in step bodies). */
   tray?: TrayDims;
+  /** Set when `steps` leaves out unpicked alternatives. */
+  stepRefs?: StepRefTarget;
   recipeRefs?: Map<string, RecipeRefInfo>;
   dishRefs?: Map<string, RecipeRefInfo>;
   /** Attached tools keyed by normalized name (`@tool(...)`); see toolRefMap. */
   tools?: Map<string, ToolRefInfo>;
   onTimerStart?: (seconds: number, label: string, maxSeconds?: number) => void;
+  /** Renders the either/or picker for a fork, shown above the picked step
+   *  or section. Omit (preview, print) to render no pickers. */
+  renderPicker?: (choiceId: string) => VNode | null;
 }
 
 /** Renders the full set of steps with sections, annotations, and media. */
@@ -54,6 +63,7 @@ export function RecipeSteps(props: RecipeStepsProps): VNode {
     tray: props.tray,
     steps: props.steps,
     layout,
+    stepRefs: props.stepRefs,
     recipeRefs: props.recipeRefs,
     dishRefs: props.dishRefs,
     tools: props.tools,
@@ -86,6 +96,9 @@ export function RecipeSteps(props: RecipeStepsProps): VNode {
       anchor={layout.anchors[i]}
       displayNum={layout.displayNum[i]}
       annotation={annotations[i].annotation}
+      picker={props.steps[i].choice_id
+        ? props.renderPicker?.(props.steps[i].choice_id!) ?? null
+        : null}
       ctx={ctx}
     />
   );
@@ -98,10 +111,15 @@ export function RecipeSteps(props: RecipeStepsProps): VNode {
       {looseIdxs.map(renderStep)}
       {sections.map((sec, sIdx) => {
         const stepIdxs = layout.bySectionId.get(sec.id) ?? [];
-        if (stepIdxs.length === 0) return null;
+        // An empty section has nothing to show, but a picked alternative keeps
+        // its picker: without it there is no way back to the others.
+        if (stepIdxs.length === 0 && !(sec.choice_id && props.renderPicker)) {
+          return null;
+        }
         const ann = sectionAnns[sIdx];
         return (
           <section key={sec.id} class="recipe-section">
+            {sec.choice_id ? props.renderPicker?.(sec.choice_id) ?? null : null}
             <h2 class="recipe-section-title">{sec.title}</h2>
             {ann?.afterTitles?.length
               ? (
@@ -136,6 +154,8 @@ export function RecipeStepBody(props: {
   variables: Record<string, number>;
   ingredients?: Record<string, IngredientVar>;
   tray?: TrayDims;
+  /** Set when `steps` leaves out unpicked alternatives. */
+  stepRefs?: StepRefTarget;
   recipeRefs?: Map<string, RecipeRefInfo>;
   dishRefs?: Map<string, RecipeRefInfo>;
   tools?: Map<string, ToolRefInfo>;
@@ -148,6 +168,7 @@ export function RecipeStepBody(props: {
     tray: props.tray,
     steps: props.steps,
     layout,
+    stepRefs: props.stepRefs,
     recipeRefs: props.recipeRefs,
     dishRefs: props.dishRefs,
     tools: props.tools,
@@ -169,12 +190,15 @@ function StepView(props: {
   anchor: string;
   displayNum: number;
   annotation: string | null;
+  /** The either/or picker, when this step is the picked member of a fork. */
+  picker?: VNode | null;
   ctx: RenderContext;
 }): VNode {
   const body = renderTemplate(props.step.body, props.ctx);
   const titleText = props.step.title.trim();
   return (
     <>
+      {props.picker ?? null}
       {props.annotation
         ? (
           <div class="text-sm text-orange-600 dark:text-orange-400 italic mb-1">

@@ -28,7 +28,7 @@
 │   ├── mod.ts                 # Connection pool, query/transaction helpers, orphaned media cleanup
 │   ├── types.ts               # TypeScript interfaces for all DB row types
 │   ├── migrate.ts             # Migration runner
-│   └── migrations/            # Sequential .sql files (001–084)
+│   └── migrations/            # Sequential .sql files
 │
 ├── lib/                       # Shared utilities
 │   ├── auth.ts                # OAuth flows (GitHub/Google), session cookies
@@ -185,6 +185,12 @@
   amount, unit, key, sort_order
 - **recipe_steps**: recipe_id, title, body (markdown + template syntax),
   sort_order
+- **recipe_choices** / **recipe_choice_options**: either/or forks, one option
+  per alternative. Derived at save time from steps/sections sharing an `alt`
+  group (`lib/recipe-choices.ts`), never edited directly. `option_id` on steps,
+  sections and ingredient rows hides them unless that option is picked;
+  `parent_option_id` marks a fork nested inside another option. Saves upsert by
+  key so option ids survive an edit: `plan_entries.option_ids` points at them
 - **recipe_step_media**: step_id, media_id, sort_order
 - **recipe_tools**: recipe_id, tool_id, settings, sort_order
 - **recipe_references**: recipe_id, referenced_recipe_id, sort_order
@@ -209,12 +215,13 @@
   source_type/source_id/source_seq (unique; the idempotency key), store_id,
   unit_price, expires_at. Why stock moved
 - **plan_entries**: household_id, recipe_id (nullable), dish_id (nullable),
-  target_servings, scale, planned_for, status (planned|cooked|skipped),
-  include_in_list, cooked_at. What the household intends to cook; the source of
-  recipe demand. An entry names a recipe OR a dish (CHECK-enforced): dish
-  entries defer the recipe choice to cook time ("pin"), contribute no shopping
-  demand until pinned (every demand reader inner-joins recipe_id), and derive
-  their batch scale from target_servings when pinned
+  target_servings, scale, option_ids (picked alternatives; null = defaults),
+  planned_for, status (planned|cooked|skipped), include_in_list, cooked_at. What
+  the household intends to cook; the source of recipe demand. An entry names a
+  recipe OR a dish (CHECK-enforced): dish entries defer the recipe choice to
+  cook time ("pin"), contribute no shopping demand until pinned (every demand
+  reader inner-joins recipe_id), and derive their batch scale from
+  target_servings when pinned
 - **shopping_lists**: household_id (unique; one list per household), share_token
 - **shopping_list_demands**: shopping_list_id, ingredient_id, name, amount,
   unit. Hand-added items only; recipe demand comes from plan_entries
@@ -257,6 +264,10 @@ Consequences worth knowing before changing any of it:
   `db/migrations/056_inventory_units.sql` mirrors its unit maths in SQL
   (`fx_convert`, `fx_match_key`) for the filters that must run in the database.
   Change one, change the other.
+- **Every read of `recipe_ingredients` for stock or shopping picks a path.** Use
+  `fx_option_active(ri.option_id, pe.option_ids)` when there is a plan entry and
+  `fx_option_default(ri.option_id)` when there is not; `hiddenOptionIds()` is
+  the client-side mirror.
 
 ## Template Syntax (in recipe step bodies)
 

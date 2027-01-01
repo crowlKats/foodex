@@ -62,6 +62,7 @@ export const handlers = handler({
          FROM recipe_ingredients ri
          LEFT JOIN ingredients g ON g.id = ri.ingredient_id
          WHERE ri.recipe_id = ANY($1)
+           AND fx_option_default(ri.option_id)
          ORDER BY ri.sort_order, ri.id`,
         [recipes.map((r) => r.id)],
       );

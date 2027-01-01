@@ -72,6 +72,7 @@ Use when a later step refers back to something produced earlier: "Take the mixtu
 If the recipe has sections (groups of steps), step numbers restart at 1 in each section. To reference a step inside a section, use \`@step(section-key.N)\`.
 Example: \`@step(coating.2)\` renders as "Coating step 2 (Dip and roll)".
 Plain \`@step(N)\` always refers to the Nth step counted globally across the whole recipe; useful when you want to reference a step in another section without naming it.
+Either/or alternatives each count as a step here, in the order they are listed. The cook sees the picked path renumbered, and the links follow.
 
 ## Sub-recipe References
 Link to other recipes using \`@recipe(slug)\` where slug is the URL-friendly recipe name.
